@@ -2,6 +2,7 @@
 import streamlit as st
 import requests
 import pandas as pd
+import time
 from datetime import datetime
 from urllib.parse import quote as url_quote
 
@@ -55,28 +56,83 @@ withdraw_fee = st.sidebar.number_input(
     format="%.8f"
 )
 
+bitpin_limit = st.sidebar.slider(
+    "تعداد بازار بیت‌پین در هر اسکن",
+    min_value=20,
+    max_value=569,
+    value=50,
+    step=10
+)
+
 st.info(
     "این برنامه فقط اختلاف قیمت‌ها را بررسی می‌کند. "
     "شبکه انتقال، حداقل واریز و وضعیت برداشت و واریز بررسی نمی‌شوند."
 )
 
+st.caption(
+    "برای رعایت محدودیت API بیت‌پین، بین درخواست‌ها مکث انجام می‌شود. "
+    "اسکن تعداد زیاد بازار ممکن است چند دقیقه طول بکشد."
+)
+
 # ---------------- ارتباط با API ----------------
 
 SESSION = requests.Session()
+
 SESSION.headers.update({
     "User-Agent": "Mozilla/5.0",
     "Accept": "application/json"
 })
 
 
-def get_json(url, params=None):
-    response = SESSION.get(
-        url,
-        params=params,
-        timeout=25
+def get_json(url, params=None, retries=3):
+    last_error = None
+
+    for attempt in range(retries):
+        try:
+            response = SESSION.get(
+                url,
+                params=params,
+                timeout=30
+            )
+
+            if response.status_code == 429:
+                wait = 5 * (attempt + 1)
+
+                retry_after = response.headers.get(
+                    "Retry-After"
+                )
+
+                if retry_after:
+                    try:
+                        wait = max(
+                            wait,
+                            int(retry_after)
+                        )
+                    except ValueError:
+                        pass
+
+                time.sleep(wait)
+                last_error = "محدودیت درخواست API (429)"
+                continue
+
+            if response.status_code >= 500:
+                time.sleep(2 * (attempt + 1))
+                last_error = (
+                    "خطای سرور: "
+                    + str(response.status_code)
+                )
+                continue
+
+            response.raise_for_status()
+            return response.json()
+
+        except requests.RequestException as error:
+            last_error = str(error)
+            time.sleep(2 * (attempt + 1))
+
+    raise RuntimeError(
+        str(last_error or "دریافت اطلاعات ناموفق بود")
     )
-    response.raise_for_status()
-    return response.json()
 
 
 # ---------------- پردازش دفتر سفارش ----------------
@@ -157,9 +213,15 @@ def nobitex():
 
         coin = symbol[:-3].upper()
 
-        # تبدیل ریال به تومان
-        bids = levels(book.get("bids", []), 10)
-        asks = levels(book.get("asks", []), 10)
+        bids = levels(
+            book.get("bids", []),
+            10
+        )
+
+        asks = levels(
+            book.get("asks", []),
+            10
+        )
 
         if bids and asks:
             result[coin] = {
@@ -235,15 +297,23 @@ def wallex():
             if not isinstance(book, dict):
                 continue
 
-            divisor = 10 if quote_currency == "IRT" else 1
+            divisor = (
+                10 if quote_currency == "IRT" else 1
+            )
 
             bids = levels(
-                book.get("bid", book.get("bids", [])),
+                book.get(
+                    "bid",
+                    book.get("bids", [])
+                ),
                 divisor
             )
 
             asks = levels(
-                book.get("ask", book.get("asks", [])),
+                book.get(
+                    "ask",
+                    book.get("asks", [])
+                ),
                 divisor
             )
 
@@ -312,14 +382,7 @@ def bitpin():
             "فهرست بازارهای بیت‌پین نامعتبر است"
         )
 
-    result = {}
-    errors = []
-    checked = 0
-
-    st.write(
-        "تعداد کل بازارهای دریافت‌شده از بیت‌پین:",
-        len(markets)
-    )
+    active_markets = []
 
     for market in markets:
         base, quote_currency, symbol = identify_bitpin_market(
@@ -329,27 +392,87 @@ def bitpin():
         if not base or not symbol:
             continue
 
-        # فقط بازار فعال و قابل معامله
         if market.get("tradable") is False:
             continue
 
         if market.get("suspended") is True:
             continue
 
-        checked += 1
+        active_markets.append(
+            (base, symbol)
+        )
+
+    st.write(
+        "تعداد کل بازارهای دریافت‌شده از بیت‌پین:",
+        len(markets)
+    )
+
+    st.write(
+        "بازارهای فعال و قابل بررسی:",
+        len(active_markets)
+    )
+
+    if not active_markets:
+        raise ValueError(
+            "هیچ بازار فعال تومانی در بیت‌پین پیدا نشد"
+        )
+
+    # انتخاب مرحله‌ای بازارها برای اسکن‌های متوالی
+    offset = st.session_state.get(
+        "bitpin_offset",
+        0
+    )
+
+    limit = min(
+        bitpin_limit,
+        len(active_markets)
+    )
+
+    selected = []
+
+    for i in range(limit):
+        index = (offset + i) % len(active_markets)
+        selected.append(active_markets[index])
+
+    st.session_state["bitpin_offset"] = (
+        offset + limit
+    ) % len(active_markets)
+
+    result = {}
+    errors = []
+
+    progress = st.progress(0)
+    status = st.empty()
+
+    for index, (base, symbol) in enumerate(selected):
+
+        status.write(
+            "در حال بررسی بازار بیت‌پین: "
+            + symbol
+            + " | "
+            + str(index + 1)
+            + " از "
+            + str(len(selected))
+        )
+
+        # حدود یک درخواست در هر ثانیه
+        time.sleep(1.1)
 
         try:
             depth_url = (
                 "https://api.bitpin.org/api/v1/mth/orderbook/"
-                + url_quote(symbol, safe="")
+                + url_quote(symbol, safe="_")
                 + "/"
             )
 
-            depth = get_json(depth_url)
+            depth = get_json(
+                depth_url,
+                retries=3
+            )
 
             if not isinstance(depth, dict):
                 errors.append(
-                    symbol + ": پاسخ دفتر سفارش نامعتبر"
+                    symbol + ": پاسخ نامعتبر"
                 )
                 continue
 
@@ -385,7 +508,7 @@ def bitpin():
                 }
             else:
                 errors.append(
-                    symbol + ": دفتر سفارش خالی یا نامعتبر"
+                    symbol + ": دفتر سفارش خالی"
                 )
 
         except Exception as error:
@@ -393,29 +516,35 @@ def bitpin():
                 symbol + ": " + str(error)[:150]
             )
 
+        progress.progress(
+            (index + 1) / len(selected)
+        )
+
+    progress.empty()
+    status.empty()
+
     st.write(
-        "بازارهای فعال بررسی‌شده بیت‌پین:",
-        checked
+        "تعداد بازارهای بیت‌پین بررسی‌شده در این نوبت:",
+        len(selected)
     )
 
     st.write(
-        "ارزهای دارای دفتر سفارش بیت‌پین:",
+        "تعداد ارزهای دارای دفتر سفارش:",
         len(result)
     )
 
     if errors:
-        st.write(
-            "نمونه خطاهای بیت‌پین:",
-            errors[:5]
+        st.warning(
+            "تعداد خطاهای بیت‌پین: "
+            + str(len(errors))
         )
+
+        with st.expander("مشاهده نمونه خطاها"):
+            st.write(errors[:10])
 
     if not result:
         raise ValueError(
-            "دفتر سفارش قابل استفاده از بیت‌پین دریافت نشد. "
-            + "بازارهای بررسی‌شده: "
-            + str(checked)
-            + " | "
-            + " | ".join(errors[:3])
+            "دفتر سفارش قابل استفاده از بیت‌پین دریافت نشد"
         )
 
     return result
@@ -428,17 +557,6 @@ FETCHERS = {
     "والکس": wallex,
     "بیت‌پین": bitpin
 }
-
-st.subheader("وضعیت اتصال صرافی‌ها")
-
-st.write(
-    "🔄 نوبیتکس، والکس و بیت‌پین هنگام اسکن بررسی می‌شوند."
-)
-
-st.write(
-    "⏳ رمزینکس، تبدیل، او‌ام‌پی فینکس، اکسیر، "
-    "بیت۲۴ و بالینکس هنوز آداپتور ندارند."
-)
 
 
 # ---------------- محاسبه خرید ----------------
@@ -464,7 +582,7 @@ def buy(asks, money):
         if remaining_money <= 0:
             break
 
-    return quantity, spent
+    return quantity, spent, remaining_money
 
 
 # ---------------- محاسبه فروش ----------------
@@ -474,7 +592,10 @@ def sell(bids, quantity):
     remaining = quantity
 
     for price, amount in bids:
-        take = min(amount, remaining)
+        take = min(
+            amount,
+            remaining
+        )
 
         received += take * price
         remaining -= take
@@ -492,12 +613,19 @@ def calculate_trade(asks, bids, investment):
         1 + buy_fee / 100
     )
 
-    quantity, spent = buy(
+    quantity, spent, remaining_money = buy(
         asks,
         available
     )
 
     if quantity <= 0 or spent <= 0:
+        return None
+
+    # اگر عمق خرید برای کل سرمایه کافی نباشد
+    if remaining_money > max(
+        1,
+        available * 0.001
+    ):
         return None
 
     total_cost = spent * (
@@ -509,13 +637,13 @@ def calculate_trade(asks, bids, investment):
     if transferable <= 0:
         return None
 
-    received, remaining = sell(
+    received, remaining_quantity = sell(
         bids,
         transferable
     )
 
-    # اگر عمق سفارش فروش کافی نباشد، فرصت حذف می‌شود
-    if remaining > max(
+    # اگر عمق فروش کافی نباشد
+    if remaining_quantity > max(
         1e-10,
         transferable * 0.0001
     ):
@@ -553,10 +681,13 @@ def find_minimum_capital(asks, bids):
             current
         )
 
-        if trade and trade["percent"] >= target:
+        if (
+            trade
+            and trade["percent"] >= target
+        ):
             return current
 
-        current *= 1.10
+        current *= 1.05
 
     return None
 
@@ -571,6 +702,7 @@ if st.button("🔄 شروع اسکن"):
     with st.spinner("دریافت اطلاعات بازارها..."):
 
         for name, fetch in FETCHERS.items():
+
             try:
                 books[name] = fetch()
 
@@ -612,7 +744,10 @@ if st.button("🔄 شروع اسکن"):
                     budget
                 )
 
-                if trade is None or trade["profit"] <= 0:
+                if (
+                    trade is None
+                    or trade["profit"] <= 0
+                ):
                     continue
 
                 minimum = find_minimum_capital(
@@ -624,28 +759,34 @@ if st.button("🔄 شروع اسکن"):
                     "ارز": coin,
                     "خرید از": source,
                     "فروش در": destination,
-                    "سرمایه بررسی‌شده": round(trade["cost"]),
+                    "سرمایه مصرفی تقریبی": round(
+                        trade["cost"]
+                    ),
                     "حداقل سرمایه تقریبی برای سود هدف": (
                         round(minimum)
                         if minimum is not None
-                        else "با بودجه فعلی پیدا نشد"
+                        else "پیدا نشد"
                     ),
-                    "سود خالص تخمینی": round(trade["profit"]),
+                    "سود خالص تخمینی": round(
+                        trade["profit"]
+                    ),
                     "درصد سود خالص": round(
-                        trade["percent"], 3
+                        trade["percent"],
+                        3
                     ),
                     "وضعیت شبکه انتقال": "بررسی نشده"
                 })
 
+    st.subheader("فرصت‌های احتمالی آربیتراژ")
+
     if results:
+
         df = pd.DataFrame(results)
 
         df = df.sort_values(
             "درصد سود خالص",
             ascending=False
-        )
-
-        st.subheader("فرصت‌های احتمالی آربیتراژ")
+        ).reset_index(drop=True)
 
         st.dataframe(
             df,
@@ -666,19 +807,25 @@ if st.button("🔄 شروع اسکن"):
 
         st.download_button(
             "دانلود نتایج CSV",
-            df.to_csv(index=False).encode("utf-8-sig"),
-            "arbitrage.csv"
+            df.to_csv(
+                index=False
+            ).encode("utf-8-sig"),
+            "arbitrage.csv",
+            "text/csv"
         )
 
     else:
         st.info(
-            "با داده‌های دریافت‌شده فرصت سود مثبت پیدا نشد."
+            "با داده‌های دریافت‌شده فرصت سود مثبت "
+            "با عمق سفارش کافی پیدا نشد."
         )
 
 
 st.caption(
     "آخرین زمان اجرا: "
-    + datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    + datetime.now().strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
 )
 
 st.warning(

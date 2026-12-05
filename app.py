@@ -12,7 +12,7 @@ st.set_page_config(
 
 st.title("🔎 اسکنر آربیتراژ انتقالی")
 
-# ---------------- تنظیمات سرمایه ----------------
+# ---------------- تنظیمات ----------------
 
 st.sidebar.header("تنظیمات سرمایه")
 
@@ -49,7 +49,7 @@ risk = st.sidebar.number_input(
 )
 
 withdraw_fee = st.sidebar.number_input(
-    "کارمزد برداشت ارز (واحد همان ارز)",
+    "کارمزد برداشت ارز",
     min_value=0.0,
     value=0.0,
     format="%.8f"
@@ -57,8 +57,7 @@ withdraw_fee = st.sidebar.number_input(
 
 st.info(
     "این نسخه فقط اختلاف قیمت‌ها را بررسی می‌کند. "
-    "شبکه انتقال، حداقل واریز و وضعیت برداشت و واریز "
-    "بررسی نمی‌شوند."
+    "شبکه انتقال، حداقل واریز و وضعیت برداشت و واریز بررسی نمی‌شوند."
 )
 
 # ---------------- ارتباط با API ----------------
@@ -158,7 +157,6 @@ def nobitex():
 
         coin = symbol[:-3].upper()
 
-        # تبدیل ریال به تومان
         bids = levels(book.get("bids", []), 10)
         asks = levels(book.get("asks", []), 10)
 
@@ -260,6 +258,79 @@ def wallex():
     return result
 
 
+# ---------------- ابزارهای شناسایی بیت‌پین ----------------
+
+def get_currency_code(value):
+    if isinstance(value, dict):
+        for key in ("code", "symbol", "currency", "name"):
+            if value.get(key):
+                return str(value[key]).upper()
+
+    if value is not None:
+        return str(value).upper()
+
+    return ""
+
+
+def identify_bitpin_market(market):
+    if not isinstance(market, dict):
+        return None, None, None
+
+    base = get_currency_code(
+        market.get(
+            "currency1",
+            market.get(
+                "base_currency",
+                market.get("base")
+            )
+        )
+    )
+
+    quote_currency = get_currency_code(
+        market.get(
+            "currency2",
+            market.get(
+                "quote_currency",
+                market.get("quote")
+            )
+        )
+    )
+
+    symbol = str(
+        market.get("code")
+        or market.get("symbol")
+        or market.get("market")
+        or ""
+    ).upper().replace("/", "_").replace("-", "_")
+
+    # اگر نام ارزها از فیلدهای جداگانه پیدا نشد،
+    # از کد بازار کمک می‌گیریم.
+    if symbol:
+        parts = symbol.split("_")
+
+        if len(parts) >= 2:
+            if not base:
+                base = parts[0]
+
+            if not quote_currency:
+                quote_currency = parts[-1]
+
+    # بازارهای ریالی/تومانی
+    if quote_currency in ("RLS", "RIAL"):
+        quote_currency = "IRT"
+
+    if quote_currency in ("TOMAN", "TOMANS"):
+        quote_currency = "TMN"
+
+    if not symbol and base and quote_currency:
+        symbol = base + "_" + quote_currency
+
+    if not base or quote_currency not in ("IRT", "TMN"):
+        return None, None, symbol
+
+    return base, quote_currency, symbol
+
+
 # ---------------- بیت‌پین ----------------
 
 def bitpin():
@@ -277,46 +348,39 @@ def bitpin():
         )
 
     else:
-        raise ValueError("پاسخ بازارهای بیت‌پین معتبر نیست")
+        raise ValueError(
+            "پاسخ بازارهای بیت‌پین ساختار ناشناخته دارد: "
+            + str(type(data))
+        )
 
     if not isinstance(markets, list):
-        raise ValueError("ساختار بازارهای بیت‌پین نامعتبر است")
+        raise ValueError(
+            "فهرست بازارهای بیت‌پین قابل شناسایی نیست"
+        )
+
+    st.write(
+        "تعداد کل بازارهای دریافت‌شده از بیت‌پین:",
+        len(markets)
+    )
+
+    if markets:
+        st.write(
+            "نمونه واقعی اطلاعات بازار بیت‌پین:",
+            markets[:3]
+        )
 
     result = {}
     errors = []
     checked = 0
+    skipped = 0
 
     for market in markets:
-        if not isinstance(market, dict):
-            continue
+        base, quote_currency, symbol = identify_bitpin_market(
+            market
+        )
 
-        base_data = market.get("currency1", {})
-        quote_data = market.get("currency2", {})
-
-        if isinstance(base_data, dict):
-            base = str(
-                base_data.get("code", "")
-            ).upper()
-        else:
-            base = str(base_data).upper()
-
-        if isinstance(quote_data, dict):
-            quote_currency = str(
-                quote_data.get("code", "")
-            ).upper()
-        else:
-            quote_currency = str(quote_data).upper()
-
-        symbol = str(
-            market.get("code")
-            or market.get("symbol")
-            or ""
-        ).upper()
-
-        if not symbol and base and quote_currency:
-            symbol = base + "_" + quote_currency
-
-        if not base or quote_currency not in ("IRT", "TMN") or not symbol:
+        if not base or not symbol:
+            skipped += 1
             continue
 
         checked += 1
@@ -331,7 +395,9 @@ def bitpin():
             depth = get_json(depth_url)
 
             if not isinstance(depth, dict):
-                errors.append(symbol + ": پاسخ نامعتبر")
+                errors.append(
+                    symbol + ": پاسخ دفتر سفارش نامعتبر"
+                )
                 continue
 
             book = depth.get(
@@ -340,14 +406,23 @@ def bitpin():
             )
 
             if not isinstance(book, dict):
+                errors.append(
+                    symbol + ": ساختار دفتر سفارش ناشناخته"
+                )
                 continue
 
             bids = levels(
-                book.get("bids", book.get("bid", []))
+                book.get(
+                    "bids",
+                    book.get("bid", [])
+                )
             )
 
             asks = levels(
-                book.get("asks", book.get("ask", []))
+                book.get(
+                    "asks",
+                    book.get("ask", [])
+                )
             )
 
             if bids and asks:
@@ -355,20 +430,41 @@ def bitpin():
                     "bids": bids,
                     "asks": asks
                 }
+            else:
+                errors.append(
+                    symbol + ": دفتر سفارش خالی یا نامعتبر"
+                )
 
         except Exception as error:
             errors.append(
-                symbol + ": " + str(error)[:120]
+                symbol + ": " + str(error)[:150]
             )
 
-    if not result:
-        detail = " | ".join(errors[:4])
+    st.write(
+        "بازارهای شناسایی‌شده بیت‌پین:",
+        checked
+    )
 
+    st.write(
+        "بازارهای ردشده به علت ساختار نامشخص:",
+        skipped
+    )
+
+    st.write(
+        "ارزهای دارای دفتر سفارش قابل استفاده:",
+        len(result)
+    )
+
+    if errors:
+        st.write(
+            "نمونه خطاهای بیت‌پین:",
+            errors[:5]
+        )
+
+    if not result:
         raise ValueError(
-            "دفتر سفارش قابل استفاده از بیت‌پین دریافت نشد. "
-            + "بازارهای بررسی‌شده: "
-            + str(checked)
-            + (" | " + detail if detail else "")
+            "دفتر سفارش قابل استفاده پیدا نشد. "
+            "اطلاعات تشخیصی بالا را بررسی کن."
         )
 
     return result
@@ -384,7 +480,10 @@ FETCHERS = {
 
 st.subheader("وضعیت اتصال صرافی‌ها")
 
-st.write("🔄 نوبیتکس، والکس و بیت‌پین هنگام اسکن بررسی می‌شوند.")
+st.write(
+    "🔄 نوبیتکس، والکس و بیت‌پین هنگام اسکن بررسی می‌شوند."
+)
+
 st.write(
     "⏳ رمزینکس، تبدیل، او‌ام‌پی فینکس، اکسیر، "
     "بیت۲۴ و بالینکس هنوز آداپتور ندارند."
@@ -532,7 +631,7 @@ if st.button("🔄 شروع اسکن"):
 
             except Exception as error:
                 errors.append(
-                    name + ": " + str(error)[:250]
+                    name + ": " + str(error)[:300]
                 )
 
     for error in errors:
@@ -580,7 +679,9 @@ if st.button("🔄 شروع اسکن"):
                         else "با بودجه فعلی پیدا نشد"
                     ),
                     "سود خالص تخمینی": round(trade["profit"]),
-                    "درصد سود خالص": round(trade["percent"], 3),
+                    "درصد سود خالص": round(
+                        trade["percent"], 3
+                    ),
                     "وضعیت شبکه انتقال": "بررسی نشده"
                 })
 
@@ -629,8 +730,8 @@ st.caption(
 )
 
 st.warning(
-    "هشدار: شبکه انتقال بررسی نشده است. "
-    "سود نمایش‌داده‌شده فقط بر اساس دفتر سفارش و تنظیمات کارمزد است. "
-    "قبل از هر تصمیم، شبکه، حداقل واریز، کارمزد برداشت و امکان انتقال "
-    "را در هر دو صرافی بررسی کن. این برنامه هیچ معامله یا انتقالی انجام نمی‌دهد."
+    "شبکه انتقال بررسی نشده است. سود نمایش‌داده‌شده "
+    "تخمینی است و تضمین سود نیست. قبل از انتقال واقعی، "
+    "شبکه، حداقل واریز و کارمزد برداشت را بررسی کن. "
+    "این برنامه هیچ معامله یا انتقالی انجام نمی‌دهد."
 )

@@ -12,7 +12,7 @@ st.set_page_config(
 
 st.title("🔎 اسکنر آربیتراژ انتقالی")
 
-# ---------------- تنظیمات ----------------
+# ---------------- تنظیمات سرمایه ----------------
 
 st.sidebar.header("تنظیمات سرمایه")
 
@@ -55,20 +55,10 @@ withdraw_fee = st.sidebar.number_input(
     format="%.8f"
 )
 
-st.subheader("تأیید وضعیت انتقال")
-
-withdraw_ok = st.checkbox(
-    "برداشت از صرافی مبدأ را بررسی کرده‌ام"
-)
-
-deposit_ok = st.checkbox(
-    "واریز به صرافی مقصد را بررسی کرده‌ام"
-)
-
-st.warning(
-    "شبکه مشترک، حداقل واریز و فعال بودن انتقال "
-    "در همه صرافی‌ها از API عمومی قابل تأیید نیست. "
-    "قبل از هر انتقال، این موارد را در هر دو صرافی بررسی کن."
+st.info(
+    "این نسخه فقط اختلاف قیمت‌ها را بررسی می‌کند. "
+    "شبکه انتقال، حداقل واریز و وضعیت برداشت و واریز "
+    "بررسی نمی‌شوند."
 )
 
 # ---------------- ارتباط با API ----------------
@@ -392,6 +382,15 @@ FETCHERS = {
     "بیت‌پین": bitpin
 }
 
+st.subheader("وضعیت اتصال صرافی‌ها")
+
+st.write("🔄 نوبیتکس، والکس و بیت‌پین هنگام اسکن بررسی می‌شوند.")
+st.write(
+    "⏳ رمزینکس، تبدیل، او‌ام‌پی فینکس، اکسیر، "
+    "بیت۲۴ و بالینکس هنوز آداپتور ندارند."
+)
+
+
 # ---------------- محاسبه خرید ----------------
 
 def buy(asks, money):
@@ -436,7 +435,7 @@ def sell(bids, quantity):
     return received, remaining
 
 
-# ---------------- محاسبه سود انتقال ----------------
+# ---------------- محاسبه سود ----------------
 
 def calculate_trade(asks, bids, investment):
     available = investment / (
@@ -512,145 +511,126 @@ def find_minimum_capital(asks, bids):
     return None
 
 
-# ---------------- وضعیت برنامه ----------------
-
-st.subheader("وضعیت صرافی‌ها")
-
-st.write("✅ نوبیتکس")
-st.write("✅ والکس")
-st.write("✅ بیت‌پین")
-
-st.write(
-    "⏳ رمزینکس، تبدیل، او‌ام‌پی فینکس، اکسیر، "
-    "بیت۲۴ و بالینکس هنوز آداپتور دریافت داده ندارند."
-)
-
 # ---------------- اجرای اسکن ----------------
 
 if st.button("🔄 شروع اسکن"):
 
-    if not withdraw_ok or not deposit_ok:
-        st.error(
-            "ابتدا وضعیت برداشت و واریز را در صرافی‌ها بررسی و تأیید کن."
+    books = {}
+    errors = []
+
+    with st.spinner("دریافت اطلاعات بازارها..."):
+
+        for name, fetch in FETCHERS.items():
+            try:
+                books[name] = fetch()
+
+                st.success(
+                    name
+                    + " | تعداد ارزهای دارای دفتر سفارش: "
+                    + str(len(books[name]))
+                )
+
+            except Exception as error:
+                errors.append(
+                    name + ": " + str(error)[:250]
+                )
+
+    for error in errors:
+        st.warning(error)
+
+    results = []
+
+    for source in books:
+        for destination in books:
+
+            if source == destination:
+                continue
+
+            common_coins = (
+                set(books[source])
+                & set(books[destination])
+            )
+
+            for coin in common_coins:
+                asks = books[source][coin]["asks"]
+                bids = books[destination][coin]["bids"]
+
+                trade = calculate_trade(
+                    asks,
+                    bids,
+                    budget
+                )
+
+                if trade is None or trade["profit"] <= 0:
+                    continue
+
+                minimum = find_minimum_capital(
+                    asks,
+                    bids
+                )
+
+                results.append({
+                    "ارز": coin,
+                    "خرید از": source,
+                    "فروش در": destination,
+                    "سرمایه بررسی‌شده": round(trade["cost"]),
+                    "حداقل سرمایه تقریبی برای سود هدف": (
+                        round(minimum)
+                        if minimum is not None
+                        else "با بودجه فعلی پیدا نشد"
+                    ),
+                    "سود خالص تخمینی": round(trade["profit"]),
+                    "درصد سود خالص": round(trade["percent"], 3),
+                    "وضعیت شبکه انتقال": "بررسی نشده"
+                })
+
+    if results:
+        df = pd.DataFrame(results)
+
+        df = df.sort_values(
+            "درصد سود خالص",
+            ascending=False
+        )
+
+        st.subheader("فرصت‌های احتمالی آربیتراژ")
+
+        st.dataframe(
+            df,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        best = df.iloc[0]
+
+        st.success(
+            "بهترین اختلاف قیمت فعلی: خرید از "
+            + str(best["خرید از"])
+            + " و فروش در "
+            + str(best["فروش در"])
+            + " برای ارز "
+            + str(best["ارز"])
+        )
+
+        st.download_button(
+            "دانلود نتایج CSV",
+            df.to_csv(index=False).encode("utf-8-sig"),
+            "arbitrage.csv"
         )
 
     else:
-        books = {}
-        errors = []
-
-        with st.spinner("دریافت اطلاعات بازارها..."):
-
-            for name, fetch in FETCHERS.items():
-                try:
-                    books[name] = fetch()
-
-                    st.success(
-                        name
-                        + " | تعداد ارزهای دارای دفتر سفارش: "
-                        + str(len(books[name]))
-                    )
-
-                except Exception as error:
-                    errors.append(
-                        name + ": " + str(error)[:250]
-                    )
-
-        for error in errors:
-            st.warning(error)
-
-        results = []
-
-        for source in books:
-            for destination in books:
-
-                if source == destination:
-                    continue
-
-                common_coins = (
-                    set(books[source])
-                    & set(books[destination])
-                )
-
-                for coin in common_coins:
-                    asks = books[source][coin]["asks"]
-                    bids = books[destination][coin]["bids"]
-
-                    trade = calculate_trade(
-                        asks,
-                        bids,
-                        budget
-                    )
-
-                    if trade is None or trade["profit"] <= 0:
-                        continue
-
-                    minimum = find_minimum_capital(
-                        asks,
-                        bids
-                    )
-
-                    results.append({
-                        "ارز": coin,
-                        "خرید از": source,
-                        "فروش در": destination,
-                        "سرمایه بررسی‌شده": round(trade["cost"]),
-                        "حداقل سرمایه تقریبی برای سود هدف": (
-                            round(minimum)
-                            if minimum is not None
-                            else "با بودجه فعلی پیدا نشد"
-                        ),
-                        "سود خالص تخمینی": round(trade["profit"]),
-                        "درصد سود خالص": round(trade["percent"], 3),
-                        "وضعیت شبکه": "نیازمند بررسی دستی"
-                    })
-
-        if results:
-            df = pd.DataFrame(results)
-
-            df = df.sort_values(
-                "درصد سود خالص",
-                ascending=False
-            )
-
-            st.subheader("فرصت‌های بررسی‌شده")
-
-            st.dataframe(
-                df,
-                use_container_width=True,
-                hide_index=True
-            )
-
-            best = df.iloc[0]
-
-            st.success(
-                "بهترین مسیر بر اساس داده فعلی: خرید از "
-                + str(best["خرید از"])
-                + " و فروش در "
-                + str(best["فروش در"])
-                + " برای ارز "
-                + str(best["ارز"])
-            )
-
-            st.download_button(
-                "دانلود نتایج CSV",
-                df.to_csv(index=False).encode("utf-8-sig"),
-                "arbitrage.csv"
-            )
-
-        else:
-            st.info(
-                "با داده‌های دریافت‌شده فرصت سودده پیدا نشد."
-            )
+        st.info(
+            "با داده‌های دریافت‌شده فرصت سود مثبت پیدا نشد."
+        )
 
 
 st.caption(
-    "آخرین اجرا: "
+    "آخرین زمان اجرا: "
     + datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 )
 
-st.caption(
-    "این برنامه فقط مانیتورینگ می‌کند و هیچ معامله یا انتقالی انجام نمی‌دهد. "
-    "شبکه انتقال و حداقل واریز به‌صورت خودکار تأیید نمی‌شوند. "
-    "کارمزد برداشت به‌صورت دستی وارد می‌شود. "
-    "تخمین سود و سرمایه بر اساس دفتر سفارش لحظه‌ای است و تضمین سود نیست."
+st.warning(
+    "هشدار: شبکه انتقال بررسی نشده است. "
+    "سود نمایش‌داده‌شده فقط بر اساس دفتر سفارش و تنظیمات کارمزد است. "
+    "قبل از هر تصمیم، شبکه، حداقل واریز، کارمزد برداشت و امکان انتقال "
+    "را در هر دو صرافی بررسی کن. این برنامه هیچ معامله یا انتقالی انجام نمی‌دهد."
 )

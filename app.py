@@ -4,128 +4,331 @@ import requests
 import pandas as pd
 from datetime import datetime
 
-st.set_page_config(page_title="اسکنر آربیتراژ", layout="wide")
+st.set_page_config(page_title="اسکنر آربیتراژ انتقالی", layout="wide")
 st.title("🔎 اسکنر آربیتراژ انتقالی")
 
-EXCHANGES = [
-    "نوبیتکس", "والکس", "بیت‌پین", "رمزینکس",
-    "تبدیل", "او‌ام‌پی فینکس", "اکسیر", "بیت۲۴", "بالینکس"
-]
-
 st.sidebar.header("تنظیمات سرمایه")
+
 budget = st.sidebar.number_input(
-    "سرمایه به تومان", min_value=100000, value=5000000, step=500000
+    "سرمایه به تومان",
+    min_value=100000,
+    value=5000000,
+    step=500000
 )
+
 target = st.sidebar.number_input(
-    "سود هدف درصدی", min_value=0.1, value=1.0, step=0.1
+    "سود هدف درصدی",
+    min_value=0.1,
+    value=1.0,
+    step=0.1
 )
-buy_fee = st.sidebar.number_input("کارمزد خرید درصد", value=0.25)
-sell_fee = st.sidebar.number_input("کارمزد فروش درصد", value=0.25)
-risk = st.sidebar.number_input("ذخیره ریسک انتقال درصد", value=0.5)
+
+buy_fee = st.sidebar.number_input(
+    "کارمزد خرید درصد",
+    min_value=0.0,
+    value=0.25
+)
+
+sell_fee = st.sidebar.number_input(
+    "کارمزد فروش درصد",
+    min_value=0.0,
+    value=0.25
+)
+
+risk = st.sidebar.number_input(
+    "ذخیره ریسک انتقال درصد",
+    min_value=0.0,
+    value=0.5
+)
+
 withdraw_fee = st.sidebar.number_input(
-    "کارمزد برداشت ارز", min_value=0.0, value=0.0, format="%.8f"
+    "کارمزد برداشت ارز",
+    min_value=0.0,
+    value=0.0,
+    format="%.8f"
 )
+
 min_deposit = st.sidebar.number_input(
-    "حداقل واریز مقصد", min_value=0.0, value=0.0, format="%.8f"
+    "حداقل واریز مقصد",
+    min_value=0.0,
+    value=0.0,
+    format="%.8f"
 )
 
 st.subheader("تأیید انتقال")
+
 network = st.text_input("شبکه مشترک انتقال")
+
 withdraw_ok = st.checkbox("برداشت از مبدأ فعال است")
 deposit_ok = st.checkbox("واریز به مقصد فعال است")
 
 st.subheader("وضعیت صرافی‌ها")
+
 st.write("اتصال‌های اولیه:")
 st.write("✅ نوبیتکس | والکس | بیت‌پین")
-st.write("⏳ رمزینکس | تبدیل | او‌ام‌پی فینکس | اکسیر | بیت۲۴ | بالینکس")
-st.caption("صرافی‌های در انتظار هنوز به آداپتور API نیاز دارند.")
+st.write(
+    "⏳ رمزینکس | تبدیل | او‌ام‌پی فینکس | اکسیر | بیت۲۴ | بالینکس"
+)
+
+st.caption(
+    "صرافی‌های در انتظار هنوز به آداپتور API نیاز دارند."
+)
+
 
 def get_json(url, params=None):
-    r = requests.get(
-        url, params=params, timeout=15,
+    response = requests.get(
+        url,
+        params=params,
+        timeout=20,
         headers={"User-Agent": "Mozilla/5.0"}
     )
-    r.raise_for_status()
-    return r.json()
+    response.raise_for_status()
+    return response.json()
+
 
 def levels(items, divisor=1):
     result = []
-    for x in items:
+
+    if not isinstance(items, (list, tuple)):
+        return result
+
+    for item in items:
         try:
-            if isinstance(x, dict):
-                price = x.get("price", x.get("rate"))
-                amount = x.get(
-                    "quantity", x.get("amount", x.get("volume"))
+            if isinstance(item, dict):
+                price = item.get(
+                    "price",
+                    item.get("rate")
                 )
+
+                amount = item.get(
+                    "quantity",
+                    item.get(
+                        "amount",
+                        item.get("volume")
+                    )
+                )
+
+            elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                price = item[0]
+                amount = item[1]
+
             else:
-                price, amount = x[0], x[1]
-            if price and amount:
-                result.append((float(price)/divisor, float(amount)))
+                continue
+
+            price = float(price)
+            amount = float(amount)
+
+            if price > 0 and amount > 0:
+                result.append(
+                    (price / divisor, amount)
+                )
+
         except (ValueError, TypeError, IndexError):
             continue
+
     return result
+
 
 def nobitex():
-    data = get_json("https://apiv2.nobitex.ir/v3/orderbook/all")
+    data = get_json(
+        "https://apiv2.nobitex.ir/v3/orderbook/all"
+    )
+
+    if not isinstance(data, dict):
+        raise ValueError("پاسخ نوبیتکس معتبر نیست")
+
     result = {}
+
     for symbol, book in data.items():
+
+        if not isinstance(symbol, str):
+            continue
+
         if not symbol.endswith("IRT"):
             continue
-        coin = symbol[:-3]
+
+        if not isinstance(book, dict):
+            continue
+
+        coin = symbol[:-3].upper()
+
         bids = levels(book.get("bids", []), 10)
         asks = levels(book.get("asks", []), 10)
+
         if bids and asks:
-            result[coin] = {"bids": bids, "asks": asks}
+            result[coin] = {
+                "bids": bids,
+                "asks": asks
+            }
+
     return result
 
+
 def wallex():
-    data = get_json("https://api.wallex.ir/v1/markets")
-    markets = data.get("result", {}).get("symbols", [])
+    data = get_json(
+        "https://api.wallex.ir/v1/markets"
+    )
+
+    if not isinstance(data, dict):
+        raise ValueError(
+            "پاسخ بازارهای والکس معتبر نیست"
+        )
+
+    result_data = data.get("result", {})
+
+    if not isinstance(result_data, dict):
+        raise ValueError(
+            "ساختار پاسخ والکس نامعتبر است"
+        )
+
+    markets = result_data.get("symbols", {})
+
+    if isinstance(markets, dict):
+        market_items = markets.items()
+
+    elif isinstance(markets, list):
+        market_items = [
+            (m.get("symbol", ""), m)
+            for m in markets
+            if isinstance(m, dict)
+        ]
+
+    else:
+        raise ValueError(
+            "فهرست بازارهای والکس قابل شناسایی نیست"
+        )
+
     result = {}
-    for m in markets:
-        base = str(m.get("baseAsset", "")).upper()
-        quote = str(m.get("quoteAsset", "")).upper()
-        symbol = m.get("symbol", "")
+
+    for market_symbol, market in market_items:
+
+        if not isinstance(market, dict):
+            continue
+
+        base = str(
+            market.get("baseAsset", "")
+        ).upper()
+
+        quote = str(
+            market.get("quoteAsset", "")
+        ).upper()
+
+        symbol = str(
+            market.get("symbol") or market_symbol
+        )
+
         if not base or quote not in ("TMN", "IRT"):
             continue
+
         try:
-            d = get_json(
+            depth = get_json(
                 "https://api.wallex.ir/v1/depth",
                 {"symbol": symbol}
             )
-            book = d.get("result", d)
+
+            if not isinstance(depth, dict):
+                continue
+
+            book = depth.get("result", depth)
+
+            if not isinstance(book, dict):
+                continue
+
             divisor = 10 if quote == "IRT" else 1
-            bids = levels(book.get("bid", book.get("bids", [])), divisor)
-            asks = levels(book.get("ask", book.get("asks", [])), divisor)
+
+            bids = levels(
+                book.get("bid", book.get("bids", [])),
+                divisor
+            )
+
+            asks = levels(
+                book.get("ask", book.get("asks", [])),
+                divisor
+            )
+
             if bids and asks:
-                result[base] = {"bids": bids, "asks": asks}
+                result[base] = {
+                    "bids": bids,
+                    "asks": asks
+                }
+
         except Exception:
             continue
+
     return result
 
+
 def bitpin():
-    data = get_json("https://api.bitpin.ir/api/v1/mkt/markets/")
-    markets = data if isinstance(data, list) else data.get("results", [])
+    data = get_json(
+        "https://api.bitpin.ir/api/v1/mkt/markets/"
+    )
+
+    if isinstance(data, list):
+        markets = data
+
+    elif isinstance(data, dict):
+        markets = data.get("results", [])
+
+    else:
+        raise ValueError(
+            "پاسخ بازارهای بیت‌پین معتبر نیست"
+        )
+
     result = {}
-    for m in markets:
-        b = m.get("currency1", {})
-        q = m.get("currency2", {})
-        base = (b.get("code", "") if isinstance(b, dict) else str(b)).upper()
-        quote = (q.get("code", "") if isinstance(q, dict) else str(q)).upper()
-        symbol = m.get("symbol", "")
+
+    for market in markets:
+
+        if not isinstance(market, dict):
+            continue
+
+        base_data = market.get("currency1", {})
+        quote_data = market.get("currency2", {})
+
+        if isinstance(base_data, dict):
+            base = str(
+                base_data.get("code", "")
+            ).upper()
+        else:
+            base = str(base_data).upper()
+
+        if isinstance(quote_data, dict):
+            quote = str(
+                quote_data.get("code", "")
+            ).upper()
+        else:
+            quote = str(quote_data).upper()
+
+        symbol = str(market.get("symbol", ""))
+
         if not base or quote not in ("IRT", "TMN"):
             continue
+
+        if not symbol:
+            continue
+
         try:
-            d = get_json(
-                "https://api.bitpin.ir/api/v1/mth/orderbook/" + symbol + "/"
+            depth = get_json(
+                "https://api.bitpin.ir/api/v1/mth/orderbook/"
+                + symbol + "/"
             )
-            bids = levels(d.get("bids", []))
-            asks = levels(d.get("asks", []))
+
+            if not isinstance(depth, dict):
+                continue
+
+            bids = levels(depth.get("bids", []))
+            asks = levels(depth.get("asks", []))
+
             if bids and asks:
-                result[base] = {"bids": bids, "asks": asks}
+                result[base] = {
+                    "bids": bids,
+                    "asks": asks
+                }
+
         except Exception:
             continue
+
     return result
+
 
 FETCHERS = {
     "نوبیتکس": nobitex,
@@ -133,103 +336,208 @@ FETCHERS = {
     "بیت‌پین": bitpin
 }
 
-def buy(asks, money):
-    qty = 0.0
-    spent = 0.0
-    for price, amount in asks:
-        take = min(amount, money / price)
-        qty += take
-        spent += take * price
-        money -= take * price
-        if money <= 0:
-            break
-    return qty, spent
 
-def sell(bids, qty):
+def buy(asks, money):
+    quantity = 0.0
+    spent = 0.0
+    remaining_money = money
+
+    for price, amount in asks:
+
+        if price <= 0:
+            continue
+
+        take = min(
+            amount,
+            remaining_money / price
+        )
+
+        quantity += take
+        spent += take * price
+        remaining_money -= take * price
+
+        if remaining_money <= 0:
+            break
+
+    return quantity, spent
+
+
+def sell(bids, quantity):
     received = 0.0
-    remaining = qty
+    remaining = quantity
+
     for price, amount in bids:
+
         take = min(amount, remaining)
+
         received += take * price
         remaining -= take
+
         if remaining <= 1e-12:
             break
+
     return received, remaining
 
+
 if st.button("🔄 شروع اسکن"):
-    if not network.strip() or not withdraw_ok or not deposit_ok:
-        st.error("ابتدا شبکه و وضعیت برداشت و واریز را تأیید کن.")
+
+    if not network.strip():
+        st.error("نام شبکه انتقال را وارد کن.")
+
+    elif not withdraw_ok or not deposit_ok:
+        st.error(
+            "وضعیت برداشت و واریز را تأیید کن."
+        )
+
     else:
+
         books = {}
         errors = []
 
-        with st.spinner("دریافت بازارها و دفتر سفارش‌ها..."):
+        with st.spinner(
+            "دریافت بازارها و دفتر سفارش‌ها..."
+        ):
+
             for name, fetch in FETCHERS.items():
+
                 try:
                     books[name] = fetch()
-                except Exception as e:
-                    errors.append(name + ": " + str(e)[:120])
+
+                    st.write(
+                        name,
+                        "تعداد بازار دریافت‌شده:",
+                        len(books[name])
+                    )
+
+                except Exception as error:
+                    errors.append(
+                        name + ": " + str(error)[:200]
+                    )
 
         for error in errors:
             st.warning(error)
 
         results = []
 
-        for src in books:
-            for dst in books:
-                if src == dst:
+        for source in books:
+
+            for destination in books:
+
+                if source == destination:
                     continue
 
-                coins = set(books[src]) & set(books[dst])
+                common_coins = (
+                    set(books[source])
+                    & set(books[destination])
+                )
 
-                for coin in coins:
-                    qty, cost = buy(
-                        books[src][coin]["asks"],
+                for coin in common_coins:
+
+                    asks = books[source][coin]["asks"]
+                    bids = books[destination][coin]["bids"]
+
+                    quantity, cost = buy(
+                        asks,
                         budget / (1 + buy_fee / 100)
                     )
-                    net_qty = max(0, qty - withdraw_fee)
 
-                    if net_qty < min_deposit or net_qty <= 0:
+                    if quantity <= 0 or cost <= 0:
+                        continue
+
+                    net_quantity = max(
+                        0,
+                        quantity - withdraw_fee
+                    )
+
+                    if net_quantity < min_deposit:
+                        continue
+
+                    if net_quantity <= 0:
                         continue
 
                     received, remaining = sell(
-                        books[dst][coin]["bids"], net_qty
+                        bids,
+                        net_quantity
                     )
 
-                    if remaining > max(1e-10, net_qty * 0.0001):
+                    if remaining > max(
+                        1e-10,
+                        net_quantity * 0.0001
+                    ):
                         continue
 
-                    total_cost = cost * (1 + buy_fee / 100)
-                    net_received = received * (1 - sell_fee / 100)
-                    net_received *= (1 - risk / 100)
+                    total_cost = (
+                        cost * (1 + buy_fee / 100)
+                    )
+
+                    net_received = (
+                        received * (1 - sell_fee / 100)
+                    )
+
+                    net_received *= (
+                        1 - risk / 100
+                    )
+
                     profit = net_received - total_cost
-                    percent = profit / total_cost * 100
+
+                    profit_percent = (
+                        profit / total_cost * 100
+                    )
 
                     results.append({
                         "ارز": coin,
-                        "خرید از": src,
-                        "فروش در": dst,
-                        "شبکه": network,
+                        "خرید از": source,
+                        "فروش در": destination,
+                        "شبکه واردشده": network,
                         "هزینه خرید": round(total_cost),
+                        "مبلغ فروش خالص": round(net_received),
                         "سود خالص تخمینی": round(profit),
-                        "سود درصدی": round(percent, 3),
-                        "سود هدف": "بله" if percent >= target else "خیر"
+                        "سود درصدی": round(profit_percent, 3),
+                        "رسیدن به سود هدف": (
+                            "بله"
+                            if profit_percent >= target
+                            else "خیر"
+                        )
                     })
 
         if results:
-            df = pd.DataFrame(results)
-            df = df.sort_values("سود درصدی", ascending=False)
-            st.dataframe(df, use_container_width=True, hide_index=True)
+
+            dataframe = pd.DataFrame(results)
+
+            dataframe = dataframe.sort_values(
+                "سود درصدی",
+                ascending=False
+            )
+
+            st.subheader("نتایج بررسی")
+
+            st.dataframe(
+                dataframe,
+                use_container_width=True,
+                hide_index=True
+            )
+
             st.download_button(
                 "دانلود نتایج CSV",
-                df.to_csv(index=False).encode("utf-8-sig"),
+                dataframe.to_csv(
+                    index=False
+                ).encode("utf-8-sig"),
                 "arbitrage.csv"
             )
-        else:
-            st.info("فرصت قابل اجرا با داده‌های دریافت‌شده پیدا نشد.")
 
-st.caption("آخرین اجرا: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        else:
+
+            st.info(
+                "فرصت قابل اجرا با داده‌های دریافت‌شده پیدا نشد."
+            )
+
 st.caption(
-    "این نسخه آزمایشی است. تأیید شبکه دستی است و سود تضمین‌شده نیست. "
-    "هیچ معامله یا انتقالی انجام نمی‌شود."
+    "آخرین اجرا: "
+    + datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+)
+
+st.caption(
+    "این نسخه آزمایشی است. شبکه و هزینه انتقال دستی وارد می‌شوند. "
+    "فعال بودن واقعی شبکه‌ها خودکار تأیید نمی‌شود. "
+    "سود تضمین‌شده نیست و هیچ معامله یا انتقالی انجام نمی‌شود."
 )

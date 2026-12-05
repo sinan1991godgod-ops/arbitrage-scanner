@@ -4,8 +4,14 @@ import requests
 import pandas as pd
 from datetime import datetime
 
-st.set_page_config(page_title="اسکنر آربیتراژ انتقالی", layout="wide")
+st.set_page_config(
+    page_title="اسکنر آربیتراژ انتقالی",
+    layout="wide"
+)
+
 st.title("🔎 اسکنر آربیتراژ انتقالی")
+
+# ---------------- تنظیمات ----------------
 
 st.sidebar.header("تنظیمات سرمایه")
 
@@ -37,23 +43,29 @@ risk = st.sidebar.number_input(
     step=0.1
 )
 
-st.subheader("تأیید انتقال")
+st.subheader("تأیید وضعیت انتقال")
 
-withdraw_ok = st.checkbox("برداشت از صرافی مبدأ فعال است")
-deposit_ok = st.checkbox("واریز به صرافی مقصد فعال است")
+withdraw_ok = st.checkbox(
+    "برداشت از صرافی مبدأ فعال است"
+)
 
-st.warning(
-    "شبکه انتقال و حداقل واریز باید پیش از هر انتقال، "
-    "خارج از برنامه بررسی شوند. این برنامه آن‌ها را خودکار تأیید نمی‌کند."
+deposit_ok = st.checkbox(
+    "واریز به صرافی مقصد فعال است"
 )
 
 st.subheader("وضعیت صرافی‌ها")
 
 st.write("اتصال‌های اولیه:")
 st.write("✅ نوبیتکس | والکس | بیت‌پین")
-st.write("⏳ رمزینکس | تبدیل | او‌ام‌پی فینکس | اکسیر | بیت۲۴ | بالینکس")
-st.caption("صرافی‌های در انتظار هنوز آداپتور API ندارند.")
+st.write(
+    "⏳ رمزینکس | تبدیل | او‌ام‌پی فینکس | اکسیر | بیت۲۴ | بالینکس"
+)
 
+st.caption(
+    "شش صرافی در انتظار هنوز آداپتور دریافت داده ندارند."
+)
+
+# ---------------- دریافت اطلاعات ----------------
 
 def get_json(url, params=None):
     response = requests.get(
@@ -75,10 +87,17 @@ def levels(items, divisor=1):
     for item in items:
         try:
             if isinstance(item, dict):
-                price = item.get("price", item.get("rate"))
+                price = item.get(
+                    "price",
+                    item.get("rate")
+                )
+
                 amount = item.get(
                     "quantity",
-                    item.get("amount", item.get("volume"))
+                    item.get(
+                        "amount",
+                        item.get("volume")
+                    )
                 )
             else:
                 price, amount = item[0], item[1]
@@ -95,6 +114,8 @@ def levels(items, divisor=1):
     return result
 
 
+# ---------------- نوبیتکس ----------------
+
 def nobitex():
     data = get_json(
         "https://apiv2.nobitex.ir/v3/orderbook/all"
@@ -103,13 +124,21 @@ def nobitex():
     result = {}
 
     for symbol, book in data.items():
+
         if not symbol.endswith("IRT"):
             continue
 
         coin = symbol[:-3]
 
-        bids = levels(book.get("bids", []), 10)
-        asks = levels(book.get("asks", []), 10)
+        bids = levels(
+            book.get("bids", []),
+            10
+        )
+
+        asks = levels(
+            book.get("asks", []),
+            10
+        )
 
         if bids and asks:
             result[coin] = {
@@ -120,17 +149,23 @@ def nobitex():
     return result
 
 
+# ---------------- والکس ----------------
+
 def wallex():
     data = get_json(
         "https://api.wallex.ir/v1/markets"
     )
 
-    markets = data.get("result", {}).get("symbols", [])
+    markets = data.get(
+        "result", {}
+    ).get("symbols", [])
 
     if isinstance(markets, dict):
+
         market_list = []
 
         for key, value in markets.items():
+
             if isinstance(value, dict):
                 item = value.copy()
                 item.setdefault("symbol", key)
@@ -141,6 +176,7 @@ def wallex():
     result = {}
 
     for market in markets:
+
         if not isinstance(market, dict):
             continue
 
@@ -154,7 +190,11 @@ def wallex():
 
         symbol = market.get("symbol", "")
 
-        if not base or quote not in ("TMN", "IRT") or not symbol:
+        if (
+            not base
+            or quote not in ("TMN", "IRT")
+            or not symbol
+        ):
             continue
 
         try:
@@ -163,17 +203,26 @@ def wallex():
                 {"symbol": symbol}
             )
 
-            book = depth.get("result", depth)
+            book = depth.get(
+                "result",
+                depth
+            )
 
             divisor = 10 if quote == "IRT" else 1
 
             bids = levels(
-                book.get("bid", book.get("bids", [])),
+                book.get(
+                    "bid",
+                    book.get("bids", [])
+                ),
                 divisor
             )
 
             asks = levels(
-                book.get("ask", book.get("asks", [])),
+                book.get(
+                    "ask",
+                    book.get("asks", [])
+                ),
                 divisor
             )
 
@@ -189,24 +238,35 @@ def wallex():
     return result
 
 
+# ---------------- بیت‌پین ----------------
+
 def bitpin():
     data = get_json(
         "https://api.bitpin.ir/api/v1/mkt/markets/"
     )
 
     markets = (
-        data if isinstance(data, list)
+        data
+        if isinstance(data, list)
         else data.get("results", [])
     )
 
     result = {}
 
     for market in markets:
+
         if not isinstance(market, dict):
             continue
 
-        base_data = market.get("currency1", {})
-        quote_data = market.get("currency2", {})
+        base_data = market.get(
+            "currency1",
+            {}
+        )
+
+        quote_data = market.get(
+            "currency2",
+            {}
+        )
 
         base = (
             base_data.get("code", "")
@@ -222,17 +282,27 @@ def bitpin():
 
         symbol = market.get("symbol", "")
 
-        if not base or quote not in ("IRT", "TMN") or not symbol:
+        if (
+            not base
+            or quote not in ("IRT", "TMN")
+            or not symbol
+        ):
             continue
 
         try:
             depth = get_json(
                 "https://api.bitpin.ir/api/v1/mth/orderbook/"
-                + str(symbol) + "/"
+                + str(symbol)
+                + "/"
             )
 
-            bids = levels(depth.get("bids", []))
-            asks = levels(depth.get("asks", []))
+            bids = levels(
+                depth.get("bids", [])
+            )
+
+            asks = levels(
+                depth.get("asks", [])
+            )
 
             if bids and asks:
                 result[base] = {
@@ -253,12 +323,19 @@ FETCHERS = {
 }
 
 
+# ---------------- محاسبه خرید ----------------
+
 def buy(asks, money):
+
     quantity = 0.0
     spent = 0.0
 
     for price, amount in asks:
-        take = min(amount, money / price)
+
+        take = min(
+            amount,
+            money / price
+        )
 
         quantity += take
         spent += take * price
@@ -270,12 +347,19 @@ def buy(asks, money):
     return quantity, spent
 
 
+# ---------------- محاسبه فروش ----------------
+
 def sell(bids, quantity):
+
     received = 0.0
     remaining = quantity
 
     for price, amount in bids:
-        take = min(amount, remaining)
+
+        take = min(
+            amount,
+            remaining
+        )
 
         received += take * price
         remaining -= take
@@ -286,22 +370,35 @@ def sell(bids, quantity):
     return received, remaining
 
 
-if st.button("🔄 شروع اسکن", type="primary"):
+# ---------------- شروع اسکن ----------------
+
+if st.button(
+    "🔄 شروع اسکن",
+    type="primary"
+):
 
     if not withdraw_ok or not deposit_ok:
+
         st.error(
-            "برای اسکن، وضعیت برداشت و واریز را تأیید کن."
+            "وضعیت برداشت و واریز را تأیید کن."
         )
 
     else:
+
         books = {}
         errors = []
 
-        with st.spinner("در حال دریافت بازارها و دفتر سفارش‌ها..."):
+        with st.spinner(
+            "در حال دریافت بازارها و دفتر سفارش‌ها..."
+        ):
+
             for name, fetcher in FETCHERS.items():
+
                 try:
                     books[name] = fetcher()
+
                 except Exception as error:
+
                     errors.append(
                         name + ": " + str(error)[:150]
                     )
@@ -311,25 +408,35 @@ if st.button("🔄 شروع اسکن", type="primary"):
 
         results = []
 
+        # ---------------- بررسی مسیرها ----------------
+
         for source in books:
+
             for destination in books:
 
                 if source == destination:
                     continue
 
                 common_coins = (
-                    set(books[source]) & set(books[destination])
+                    set(books[source])
+                    & set(books[destination])
                 )
 
                 for coin in common_coins:
 
                     try:
+
                         buy_quantity, buy_cost = buy(
                             books[source][coin]["asks"],
-                            budget / (1 + buy_fee / 100)
+                            budget / (
+                                1 + buy_fee / 100
+                            )
                         )
 
-                        if buy_quantity <= 0 or buy_cost <= 0:
+                        if (
+                            buy_quantity <= 0
+                            or buy_cost <= 0
+                        ):
                             continue
 
                         received, remaining = sell(
@@ -355,34 +462,58 @@ if st.button("🔄 شروع اسکن", type="primary"):
                             1 - risk / 100
                         )
 
-                        profit = net_received - total_cost
+                        profit = (
+                            net_received - total_cost
+                        )
+
                         profit_percent = (
                             profit / total_cost * 100
                         )
 
-                        # فقط سودهای خالص مثبت نمایش داده شوند
-                        if profit <= 0 or profit_percent <= 0:
+                        # فقط سود مثبت
+
+                        if (
+                            profit <= 0
+                            or profit_percent <= 0
+                        ):
                             continue
 
                         results.append({
+
                             "ارز": coin,
+
                             "خرید از": source,
+
                             "فروش در": destination,
-                            "هزینه خرید (تومان)": round(total_cost),
+
+                            "هزینه خرید (تومان)": round(
+                                total_cost
+                            ),
+
                             "دریافتی خالص تخمینی (تومان)": round(
                                 net_received
                             ),
-                            "سود خالص تخمینی (تومان)": round(profit),
-                            "سود درصدی": round(profit_percent, 4)
+
+                            "سود خالص تخمینی (تومان)": round(
+                                profit
+                            ),
+
+                            "سود درصدی": round(
+                                profit_percent,
+                                4
+                            )
+
                         })
 
                     except Exception:
                         continue
 
+        # ---------------- نمایش نتایج ----------------
+
         if results:
+
             df = pd.DataFrame(results)
 
-            # بیشترین سود در بالا، سودهای نزدیک صفر در پایین
             df = df.sort_values(
                 by="سود درصدی",
                 ascending=False
@@ -400,24 +531,30 @@ if st.button("🔄 شروع اسکن", type="primary"):
 
             st.download_button(
                 "دانلود نتایج CSV",
-                df.to_csv(index=False).encode("utf-8-sig"),
+                df.to_csv(
+                    index=False
+                ).encode("utf-8-sig"),
                 "arbitrage_results.csv",
                 "text/csv"
             )
 
         else:
+
             st.info(
-                "در این اسکن فرصت با سود خالص مثبت و "
-                "عمق سفارش کافی پیدا نشد."
+                "فرصت با سود خالص مثبت و عمق سفارش کافی پیدا نشد."
             )
 
 
+# ---------------- پایان ----------------
+
 st.caption(
     "آخرین اجرا: "
-    + datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    + datetime.now().strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
 )
 
 st.caption(
-    "این نسخه آزمایشی است. شبکه و حداقل واریز خودکار بررسی نمی‌شوند. "
-    "سود تضمین‌شده نیست و هیچ معامله یا انتقالی انجام نمی‌شود."
+    "این نسخه آزمایشی است. سود تضمین‌شده نیست. "
+    "هیچ معامله یا انتقالی انجام نمی‌شود."
 )

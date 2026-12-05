@@ -2,15 +2,22 @@
 import streamlit as st
 import requests
 import pandas as pd
+import math
 from datetime import datetime
 
-st.set_page_config(page_title="اسکنر آربیتراژ انتقالی", layout="wide")
+st.set_page_config(
+    page_title="اسکنر آربیتراژ انتقالی",
+    layout="wide"
+)
+
 st.title("🔎 اسکنر آربیتراژ انتقالی")
+
+# ---------------- تنظیمات ----------------
 
 st.sidebar.header("تنظیمات سرمایه")
 
 budget = st.sidebar.number_input(
-    "سرمایه به تومان",
+    "سرمایه اولیه به تومان",
     min_value=100000,
     value=5000000,
     step=500000
@@ -38,7 +45,7 @@ sell_fee = st.sidebar.number_input(
 risk = st.sidebar.number_input(
     "ذخیره ریسک انتقال درصد",
     min_value=0.0,
-    value=0.5
+    value=2.0
 )
 
 withdraw_fee = st.sidebar.number_input(
@@ -48,32 +55,26 @@ withdraw_fee = st.sidebar.number_input(
     format="%.8f"
 )
 
-min_deposit = st.sidebar.number_input(
-    "حداقل واریز مقصد",
-    min_value=0.0,
-    value=0.0,
-    format="%.8f"
-)
-
 st.subheader("تأیید انتقال")
 
-network = st.text_input("شبکه مشترک انتقال")
+network = st.text_input(
+    "شبکه مشترک انتقال، مثل TRC20"
+)
 
-withdraw_ok = st.checkbox("برداشت از مبدأ فعال است")
-deposit_ok = st.checkbox("واریز به مقصد فعال است")
+withdraw_ok = st.checkbox(
+    "برداشت از مبدأ فعال است"
+)
 
-st.subheader("وضعیت صرافی‌ها")
-
-st.write("اتصال‌های اولیه:")
-st.write("✅ نوبیتکس | والکس | بیت‌پین")
-st.write(
-    "⏳ رمزینکس | تبدیل | او‌ام‌پی فینکس | اکسیر | بیت۲۴ | بالینکس"
+deposit_ok = st.checkbox(
+    "واریز به مقصد فعال است"
 )
 
 st.caption(
-    "صرافی‌های در انتظار هنوز به آداپتور API نیاز دارند."
+    "حداقل واریز مقصد را خودت در صرافی بررسی می‌کنی. "
+    "برنامه آن را به‌صورت دستی از تو نمی‌پرسد."
 )
 
+# ---------------- دریافت اطلاعات ----------------
 
 def get_json(url, params=None):
     response = requests.get(
@@ -99,7 +100,6 @@ def levels(items, divisor=1):
                     "price",
                     item.get("rate")
                 )
-
                 amount = item.get(
                     "quantity",
                     item.get(
@@ -109,8 +109,7 @@ def levels(items, divisor=1):
                 )
 
             elif isinstance(item, (list, tuple)) and len(item) >= 2:
-                price = item[0]
-                amount = item[1]
+                price, amount = item[0], item[1]
 
             else:
                 continue
@@ -129,6 +128,8 @@ def levels(items, divisor=1):
     return result
 
 
+# ---------------- نوبیتکس ----------------
+
 def nobitex():
     data = get_json(
         "https://apiv2.nobitex.ir/v3/orderbook/all"
@@ -140,7 +141,6 @@ def nobitex():
     result = {}
 
     for symbol, book in data.items():
-
         if not isinstance(symbol, str):
             continue
 
@@ -164,22 +164,20 @@ def nobitex():
     return result
 
 
+# ---------------- والکس ----------------
+
 def wallex():
     data = get_json(
         "https://api.wallex.ir/v1/markets"
     )
 
     if not isinstance(data, dict):
-        raise ValueError(
-            "پاسخ بازارهای والکس معتبر نیست"
-        )
+        raise ValueError("پاسخ بازارهای والکس معتبر نیست")
 
     result_data = data.get("result", {})
 
     if not isinstance(result_data, dict):
-        raise ValueError(
-            "ساختار پاسخ والکس نامعتبر است"
-        )
+        raise ValueError("ساختار پاسخ والکس نامعتبر است")
 
     markets = result_data.get("symbols", {})
 
@@ -194,14 +192,11 @@ def wallex():
         ]
 
     else:
-        raise ValueError(
-            "فهرست بازارهای والکس قابل شناسایی نیست"
-        )
+        raise ValueError("فهرست بازارهای والکس قابل شناسایی نیست")
 
     result = {}
 
     for market_symbol, market in market_items:
-
         if not isinstance(market, dict):
             continue
 
@@ -258,6 +253,8 @@ def wallex():
     return result
 
 
+# ---------------- بیت پین ----------------
+
 def bitpin():
     data = get_json(
         "https://api.bitpin.ir/api/v1/mkt/markets/"
@@ -270,14 +267,11 @@ def bitpin():
         markets = data.get("results", [])
 
     else:
-        raise ValueError(
-            "پاسخ بازارهای بیت‌پین معتبر نیست"
-        )
+        raise ValueError("پاسخ بیت‌پین معتبر نیست")
 
     result = {}
 
     for market in markets:
-
         if not isinstance(market, dict):
             continue
 
@@ -337,13 +331,14 @@ FETCHERS = {
 }
 
 
+# ---------------- محاسبه خرید و فروش ----------------
+
 def buy(asks, money):
     quantity = 0.0
     spent = 0.0
     remaining_money = money
 
     for price, amount in asks:
-
         if price <= 0:
             continue
 
@@ -367,7 +362,6 @@ def sell(bids, quantity):
     remaining = quantity
 
     for price, amount in bids:
-
         take = min(amount, remaining)
 
         received += take * price
@@ -379,27 +373,107 @@ def sell(bids, quantity):
     return received, remaining
 
 
+def calculate_trade(asks, bids, investment):
+    # بودجه خرید پس از کنار گذاشتن کارمزد خرید
+    available = investment / (1 + buy_fee / 100)
+
+    quantity, spent = buy(asks, available)
+
+    if quantity <= 0 or spent <= 0:
+        return None
+
+    # هزینه کل خرید با کارمزد
+    total_cost = spent * (1 + buy_fee / 100)
+
+    # مقدار قابل انتقال پس از کسر کارمزد برداشت
+    transferable = quantity - withdraw_fee
+
+    if transferable <= 0:
+        return None
+
+    received, remaining = sell(
+        bids,
+        transferable
+    )
+
+    # اگر عمق فروش برای کل مقدار کافی نباشد
+    if remaining > max(1e-10, transferable * 0.0001):
+        return None
+
+    net_received = received * (1 - sell_fee / 100)
+
+    # ذخیره ریسک تغییر قیمت در زمان انتقال
+    net_received *= (1 - risk / 100)
+
+    profit = net_received - total_cost
+    percent = profit / total_cost * 100
+
+    return {
+        "cost": total_cost,
+        "received": net_received,
+        "profit": profit,
+        "percent": percent,
+        "quantity": quantity,
+        "transferable": transferable
+    }
+
+
+# ---------------- حداقل سرمایه لازم ----------------
+
+def find_minimum_capital(asks, bids):
+    # بررسی سرمایه از ۱۰۰ هزار تومان تا سقف بودجه
+    amounts = []
+    current = 100000
+
+    while current < budget:
+        amounts.append(current)
+        current *= 1.12
+
+    amounts.append(budget)
+
+    for amount in amounts:
+        trade = calculate_trade(
+            asks,
+            bids,
+            amount
+        )
+
+        if trade is None:
+            continue
+
+        if trade["percent"] >= target:
+            return amount, trade
+
+    return None, None
+
+
+# ---------------- اجرای اسکن ----------------
+
+st.subheader("وضعیت صرافی‌ها")
+
+st.write("نوبیتکس | والکس | بیت‌پین")
+
+st.caption(
+    "سایر صرافی‌ها هنوز به آداپتور API نیاز دارند."
+)
+
 if st.button("🔄 شروع اسکن"):
 
     if not network.strip():
-        st.error("نام شبکه انتقال را وارد کن.")
+        st.error("شبکه انتقال را وارد کن.")
 
     elif not withdraw_ok or not deposit_ok:
         st.error(
-            "وضعیت برداشت و واریز را تأیید کن."
+            "فعال بودن برداشت و واریز را تأیید کن."
         )
 
     else:
-
         books = {}
         errors = []
 
-        with st.spinner(
-            "دریافت بازارها و دفتر سفارش‌ها..."
-        ):
+        with st.spinner("دریافت اطلاعات بازارها..."):
 
             for name, fetch in FETCHERS.items():
-
                 try:
                     books[name] = fetch()
 
@@ -420,7 +494,6 @@ if st.button("🔄 شروع اسکن"):
         results = []
 
         for source in books:
-
             for destination in books:
 
                 if source == destination:
@@ -436,99 +509,91 @@ if st.button("🔄 شروع اسکن"):
                     asks = books[source][coin]["asks"]
                     bids = books[destination][coin]["bids"]
 
-                    quantity, cost = buy(
+                    current_trade = calculate_trade(
                         asks,
-                        budget / (1 + buy_fee / 100)
-                    )
-
-                    if quantity <= 0 or cost <= 0:
-                        continue
-
-                    net_quantity = max(
-                        0,
-                        quantity - withdraw_fee
-                    )
-
-                    if net_quantity < min_deposit:
-                        continue
-
-                    if net_quantity <= 0:
-                        continue
-
-                    received, remaining = sell(
                         bids,
-                        net_quantity
+                        budget
                     )
 
-                    if remaining > max(
-                        1e-10,
-                        net_quantity * 0.0001
-                    ):
+                    if current_trade is None:
                         continue
 
-                    total_cost = (
-                        cost * (1 + buy_fee / 100)
+                    min_capital, min_trade = (
+                        find_minimum_capital(
+                            asks,
+                            bids
+                        )
                     )
 
-                    net_received = (
-                        received * (1 - sell_fee / 100)
-                    )
+                    if current_trade["profit"] <= 0:
+                        continue
 
-                    net_received *= (
-                        1 - risk / 100
-                    )
-
-                    profit = net_received - total_cost
-
-                    profit_percent = (
-                        profit / total_cost * 100
-                    )
+                    if min_capital is not None:
+                        min_capital_text = round(min_capital)
+                        target_status = "هدف قابل دستیابی"
+                    else:
+                        min_capital_text = "با بودجه فعلی پیدا نشد"
+                        target_status = "هدف محقق نشد"
 
                     results.append({
                         "ارز": coin,
                         "خرید از": source,
                         "فروش در": destination,
                         "شبکه واردشده": network,
-                        "هزینه خرید": round(total_cost),
-                        "مبلغ فروش خالص": round(net_received),
-                        "سود خالص تخمینی": round(profit),
-                        "سود درصدی": round(profit_percent, 3),
-                        "رسیدن به سود هدف": (
-                            "بله"
-                            if profit_percent >= target
-                            else "خیر"
-                        )
+                        "سرمایه بررسی‌شده": round(
+                            current_trade["cost"]
+                        ),
+                        "حداقل سرمایه تقریبی برای سود هدف": (
+                            min_capital_text
+                        ),
+                        "سود خالص تخمینی": round(
+                            current_trade["profit"]
+                        ),
+                        "درصد سود خالص": round(
+                            current_trade["percent"],
+                            3
+                        ),
+                        "وضعیت سود هدف": target_status
                     })
 
         if results:
+            df = pd.DataFrame(results)
 
-            dataframe = pd.DataFrame(results)
-
-            dataframe = dataframe.sort_values(
-                "سود درصدی",
+            df = df.sort_values(
+                "درصد سود خالص",
                 ascending=False
             )
 
-            st.subheader("نتایج بررسی")
+            st.subheader("فرصت‌های بررسی‌شده")
 
             st.dataframe(
-                dataframe,
+                df,
                 use_container_width=True,
                 hide_index=True
             )
 
+            best = df.iloc[0]
+
+            st.success(
+                "بهترین مسیر فعلی: خرید از "
+                + str(best["خرید از"])
+                + " و فروش در "
+                + str(best["فروش در"])
+                + " برای ارز "
+                + str(best["ارز"])
+            )
+
             st.download_button(
                 "دانلود نتایج CSV",
-                dataframe.to_csv(
+                df.to_csv(
                     index=False
                 ).encode("utf-8-sig"),
                 "arbitrage.csv"
             )
 
         else:
-
             st.info(
-                "فرصت قابل اجرا با داده‌های دریافت‌شده پیدا نشد."
+                "با داده‌های دریافت‌شده فرصت سودده پیدا نشد."
             )
 
 st.caption(
@@ -537,7 +602,9 @@ st.caption(
 )
 
 st.caption(
-    "این نسخه آزمایشی است. شبکه و هزینه انتقال دستی وارد می‌شوند. "
-    "فعال بودن واقعی شبکه‌ها خودکار تأیید نمی‌شود. "
-    "سود تضمین‌شده نیست و هیچ معامله یا انتقالی انجام نمی‌شود."
+    "نسخه آزمایشی و فقط برای مانیتورینگ است. "
+    "شبکه مشترک و فعال بودن واریز و برداشت به‌صورت خودکار "
+    "تأیید نمی‌شود. کارمزد برداشت دستی وارد می‌شود. "
+    "حداقل سرمایه سود هدف تقریبی است و بر اساس دفتر سفارش "
+    "فعلی محاسبه می‌شود. هیچ معامله یا انتقالی انجام نمی‌شود."
 )

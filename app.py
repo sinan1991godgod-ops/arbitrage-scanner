@@ -56,7 +56,7 @@ withdraw_fee = st.sidebar.number_input(
 )
 
 st.info(
-    "این نسخه فقط اختلاف قیمت‌ها را بررسی می‌کند. "
+    "این برنامه فقط اختلاف قیمت‌ها را بررسی می‌کند. "
     "شبکه انتقال، حداقل واریز و وضعیت برداشت و واریز بررسی نمی‌شوند."
 )
 
@@ -157,6 +157,7 @@ def nobitex():
 
         coin = symbol[:-3].upper()
 
+        # تبدیل ریال به تومان
         bids = levels(book.get("bids", []), 10)
         asks = levels(book.get("asks", []), 10)
 
@@ -258,75 +259,29 @@ def wallex():
     return result
 
 
-# ---------------- ابزارهای شناسایی بیت‌پین ----------------
-
-def get_currency_code(value):
-    if isinstance(value, dict):
-        for key in ("code", "symbol", "currency", "name"):
-            if value.get(key):
-                return str(value[key]).upper()
-
-    if value is not None:
-        return str(value).upper()
-
-    return ""
-
+# ---------------- شناسایی بازار بیت‌پین ----------------
 
 def identify_bitpin_market(market):
     if not isinstance(market, dict):
         return None, None, None
 
-    base = get_currency_code(
-        market.get(
-            "currency1",
-            market.get(
-                "base_currency",
-                market.get("base")
-            )
-        )
-    )
+    base = str(
+        market.get("base", "")
+    ).upper()
 
-    quote_currency = get_currency_code(
-        market.get(
-            "currency2",
-            market.get(
-                "quote_currency",
-                market.get("quote")
-            )
-        )
-    )
+    quote_currency = str(
+        market.get("quote", "")
+    ).upper()
 
     symbol = str(
-        market.get("code")
-        or market.get("symbol")
-        or market.get("market")
-        or ""
-    ).upper().replace("/", "_").replace("-", "_")
-
-    # اگر نام ارزها از فیلدهای جداگانه پیدا نشد،
-    # از کد بازار کمک می‌گیریم.
-    if symbol:
-        parts = symbol.split("_")
-
-        if len(parts) >= 2:
-            if not base:
-                base = parts[0]
-
-            if not quote_currency:
-                quote_currency = parts[-1]
-
-    # بازارهای ریالی/تومانی
-    if quote_currency in ("RLS", "RIAL"):
-        quote_currency = "IRT"
-
-    if quote_currency in ("TOMAN", "TOMANS"):
-        quote_currency = "TMN"
-
-    if not symbol and base and quote_currency:
-        symbol = base + "_" + quote_currency
+        market.get("symbol", "")
+    ).upper()
 
     if not base or quote_currency not in ("IRT", "TMN"):
         return None, None, symbol
+
+    if not symbol:
+        symbol = base + "_" + quote_currency
 
     return base, quote_currency, symbol
 
@@ -349,30 +304,22 @@ def bitpin():
 
     else:
         raise ValueError(
-            "پاسخ بازارهای بیت‌پین ساختار ناشناخته دارد: "
-            + str(type(data))
+            "پاسخ بازارهای بیت‌پین نامعتبر است"
         )
 
     if not isinstance(markets, list):
         raise ValueError(
-            "فهرست بازارهای بیت‌پین قابل شناسایی نیست"
-        )
-
-    st.write(
-        "تعداد کل بازارهای دریافت‌شده از بیت‌پین:",
-        len(markets)
-    )
-
-    if markets:
-        st.write(
-            "نمونه واقعی اطلاعات بازار بیت‌پین:",
-            markets[:3]
+            "فهرست بازارهای بیت‌پین نامعتبر است"
         )
 
     result = {}
     errors = []
     checked = 0
-    skipped = 0
+
+    st.write(
+        "تعداد کل بازارهای دریافت‌شده از بیت‌پین:",
+        len(markets)
+    )
 
     for market in markets:
         base, quote_currency, symbol = identify_bitpin_market(
@@ -380,7 +327,13 @@ def bitpin():
         )
 
         if not base or not symbol:
-            skipped += 1
+            continue
+
+        # فقط بازار فعال و قابل معامله
+        if market.get("tradable") is False:
+            continue
+
+        if market.get("suspended") is True:
             continue
 
         checked += 1
@@ -407,7 +360,7 @@ def bitpin():
 
             if not isinstance(book, dict):
                 errors.append(
-                    symbol + ": ساختار دفتر سفارش ناشناخته"
+                    symbol + ": ساختار دفتر سفارش نامعتبر"
                 )
                 continue
 
@@ -441,17 +394,12 @@ def bitpin():
             )
 
     st.write(
-        "بازارهای شناسایی‌شده بیت‌پین:",
+        "بازارهای فعال بررسی‌شده بیت‌پین:",
         checked
     )
 
     st.write(
-        "بازارهای ردشده به علت ساختار نامشخص:",
-        skipped
-    )
-
-    st.write(
-        "ارزهای دارای دفتر سفارش قابل استفاده:",
+        "ارزهای دارای دفتر سفارش بیت‌پین:",
         len(result)
     )
 
@@ -463,14 +411,17 @@ def bitpin():
 
     if not result:
         raise ValueError(
-            "دفتر سفارش قابل استفاده پیدا نشد. "
-            "اطلاعات تشخیصی بالا را بررسی کن."
+            "دفتر سفارش قابل استفاده از بیت‌پین دریافت نشد. "
+            + "بازارهای بررسی‌شده: "
+            + str(checked)
+            + " | "
+            + " | ".join(errors[:3])
         )
 
     return result
 
 
-# ---------------- صرافی‌های فعال ----------------
+# ---------------- صرافی‌ها ----------------
 
 FETCHERS = {
     "نوبیتکس": nobitex,
@@ -563,6 +514,7 @@ def calculate_trade(asks, bids, investment):
         transferable
     )
 
+    # اگر عمق سفارش فروش کافی نباشد، فرصت حذف می‌شود
     if remaining > max(
         1e-10,
         transferable * 0.0001
@@ -585,8 +537,7 @@ def calculate_trade(asks, bids, investment):
         "received": net_received,
         "profit": profit,
         "percent": percent,
-        "quantity": quantity,
-        "transferable": transferable
+        "quantity": quantity
     }
 
 
@@ -651,6 +602,7 @@ if st.button("🔄 شروع اسکن"):
             )
 
             for coin in common_coins:
+
                 asks = books[source][coin]["asks"]
                 bids = books[destination][coin]["bids"]
 
